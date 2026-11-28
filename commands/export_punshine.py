@@ -110,20 +110,28 @@ class ExportPunshineCommand:
         """The videos YouTube's player will not show off YouTube.
 
         oEmbed answers 200 for an embeddable video, 401 where the owner has
-        turned embedding off and 404 or 400 for one that is private or gone.
-        Anything other than 200 is treated as not playable. A network failure
-        is not an answer: that video is asked again next run, and left out of
-        this one.
+        turned embedding off and 404 or 400 for one that is private or gone;
+        those are answers, and kept. A 429 or a 5xx is not an answer about the
+        video: the pass stops there, nothing more is asked, and every video
+        not yet answered is left out of this packet and asked again next run.
+        A network failure is treated the same way for its one video.
         """
         import requests                                   # noqa: PLC0415
 
-        known: dict[str, bool] = json.loads(cache.read_text()) if cache.exists() else {}
+        known: dict[str, int] = json.loads(cache.read_text()) if cache.exists() else {}
+        # A cache from before status codes were kept said true or false.
+        known = {v: (200 if s is True else 401 if s is False else s)
+                 for v, s in known.items()}
         session = requests.Session()
         session.headers["User-Agent"] = "sentence-recommender-export"
         unanswered = set()
         asked = 0
+        stopped = None
         for video in videos:
             if video in known:
+                continue
+            if stopped is not None:
+                unanswered.add(video)
                 continue
             try:
                 reply = session.get(OEMBED, timeout=10, params={
@@ -132,14 +140,20 @@ class ExportPunshineCommand:
             except requests.RequestException:
                 unanswered.add(video)
                 continue
-            known[video] = reply.status_code == 200
+            if reply.status_code == 429 or reply.status_code >= 500:
+                stopped = reply.status_code
+                unanswered.add(video)
+                print(f"  oEmbed answered {stopped}: stopping, the rest is asked next run",
+                      flush=True)
+                continue
+            known[video] = reply.status_code
             asked += 1
             if asked % 100 == 0:
                 cache.write_text(json.dumps(known, sort_keys=True, indent=0))
                 print(f"  … asked about {asked} videos", flush=True)
             time.sleep(0.2)
         cache.write_text(json.dumps(known, sort_keys=True, indent=0))
-        refused = {v for v in videos if known.get(v) is False}
+        refused = {v for v in videos if v in known and known[v] != 200}
         print(f"  embeds: {len(videos) - len(refused) - len(unanswered):,} playable, "
               f"{len(refused):,} not embeddable, {len(unanswered):,} unanswered")
         return frozenset(refused | unanswered)
