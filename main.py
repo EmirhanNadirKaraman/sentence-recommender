@@ -36,6 +36,7 @@ SOURCE_HELP = (
 
 
 from commands.export_deck import DEFAULT_LABEL as DECK_LABEL
+from commands.export_punshine import BEGINNER_PLAN, ExportPunshineCommand
 from deck.speech import DEFAULT_HF_MODEL as HF_MODEL
 from deck.speech import DEFAULT_ENGLISH as ENGLISH_VOICE
 from deck.speech import DEFAULT_GERMAN as PIPER_VOICE
@@ -192,6 +193,21 @@ def _parser() -> argparse.ArgumentParser:
                         help="which subtitle build to export (default: subtitle)")
     export.add_argument("--translation", action="store_true",
                         help="include the translation as a second cue line")
+
+    punshine = sub.add_parser(
+        "export-punshine",
+        help="write the reels and roadmap packet Punshine reads",
+    )
+    punshine.add_argument("--out", type=Path, default=Path("out/punshine"),
+                          help="directory to write the packet into")
+    punshine.add_argument("--plan", default=BEGINNER_PLAN, metavar="LABEL",
+                          help="stored plan to export as the roadmap "
+                               "(default: the beginner plan)")
+    punshine.add_argument("--source", nargs="+", default=["subtitle"], metavar="BUILD",
+                          help="subtitle builds the reels come from (default: subtitle)")
+    punshine.add_argument("--check-embeds", action="store_true",
+                          help="ask YouTube's oEmbed which videos may be embedded, "
+                               "and leave out the rest")
 
     lang = sub.add_parser(
         "detect-language",
@@ -956,6 +972,9 @@ def main() -> int:
         ExportSubtitlesCommand().run(
             app, args.out, tuple(args.source), args.translation
         )
+    elif args.command == "export-punshine":
+        ExportPunshineCommand().run(app, args.out, args.plan,
+                                    tuple(args.source), args.check_embeds)
     elif args.command == "fill-gaps":
         FillGapsCommand().run(app, args.limit, tuple(args.source))
     elif args.command == "review":
