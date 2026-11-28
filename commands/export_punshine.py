@@ -17,6 +17,7 @@ player is allowed to show. Only video ids are sent. The answers are kept in
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import time
 from pathlib import Path
@@ -71,12 +72,16 @@ class ExportPunshineCommand:
             always_known=app.beginner_set().units,
             banned=app.banned_videos(), machine_texts=app.machine_made(),
             not_embeddable=not_embeddable,
+            # The same file Punshine pins (`content/german/study_list.txt`):
+            # its column 1 names the word ids Punshine knows.
+            study_list=app.settings.goal_words.read_text(encoding="utf-8"),
             fingerprint={
                 "analyser": analyser_fingerprint(app.settings.language),
                 "builds": "+".join(builds),
                 "corpus": app.corpus_store.vintage(),
                 "embedsChecked": check_embeds,
                 "plan": plan,
+                "studyList": hashlib.sha256(app.settings.goal_words.read_bytes()).hexdigest(),
                 "planStamp": stamp,
             },
         )
@@ -86,6 +91,7 @@ class ExportPunshineCommand:
         total = sum(f.stat().st_size for f in path.rglob("*.gz"))
         print(f"{path}")
         print(f"  index {index / 1e6:.2f} MB gzip · all files {total / 1e6:.1f} MB gzip")
+        print(f"  {stats['unitsWithWord']:,} units map to a Punshine word")
         print(f"  {stats['videos']:,} videos · {stats['cues']:,} cues · "
               f"{stats['steps']:,} roadmap steps, {stats['stepsWithClip']:,} with a clip")
         for reason, count in stats["refused"].items():

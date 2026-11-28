@@ -10,7 +10,8 @@ from pathlib import Path
 
 from alignment import Timing
 from corpus.sentence import GENERATED, SUBTITLE, TRANSCRIPT, Sentence
-from punshine import PERMISSION, Step, VideoMeta, build_packet, split, write
+from punshine import (PERMISSION, Step, VideoMeta, build_packet, punshine_id, split,
+                      study_ids, write)
 from vocab.entry import Unit
 
 ICH, HABEN, ZEIT, HUND = (Unit.lemma("ich"), Unit.lemma("haben"),
@@ -121,6 +122,14 @@ class PacketTest(unittest.TestCase):
         self.assertEqual([reel["id"] for reel in packet["videos"]], ["v1"])
         self.assertEqual(packet["stats"]["refused"]["video keeps to sensitive topics"], 5)
 
+    def test_a_passing_mention_in_a_long_video_drops_only_those_lines(self) -> None:
+        sentences = lines("long", 200) + [
+            line("long", 300.0 + i, f"Die AfD sagt {i}.") for i in range(3)]
+        packet = self.packet(sentences)
+        self.assertEqual(len(packet["videos"][0]["cues"]), 200)
+        self.assertEqual(packet["stats"]["refused"]["sensitive topic"], 3)
+        self.assertNotIn("video keeps to sensitive topics", packet["stats"]["refused"])
+
     def test_the_index_ranks_without_cues_and_names_each_video_file(self) -> None:
         index, files = split(self.packet(lines("v1", 3)))
         (entry,) = index["videos"]
@@ -145,6 +154,29 @@ class PacketTest(unittest.TestCase):
                              ["v1.json.gz", "v2.json.gz"])
             # Again into the same place: the same name, nothing rewritten.
             self.assertEqual(write(self.packet(sentences), Path(one)), a)
+
+    def test_units_map_to_the_punshine_words_that_teach_them(self) -> None:
+        study = ("# header\n\nhaben\tetw./jdn. (Akk) haben\nZeit\tdie Zeit\n"
+                 "die Zeit\tdie Zeit\nzeitlos\tzeitlos\n")
+        time = Unit("pattern", "die Zeit")
+        sentences = lines("v1", 3, units=(ICH, time))
+        packet = build_packet(sentences=sentences, videos={"v1": meta("v1")}, steps=(),
+                              always_known=[ICH], floor=3, study_list=study)
+        named = {tuple(packet["units"][int(n)]): ids for n, ids in packet["words"].items()}
+        self.assertEqual(named, {("pattern", "die Zeit"): ["de-zeit", "de-die-zeit"]})
+        self.assertEqual(packet["stats"]["unitsWithWord"], 1)
+
+
+class PunshineIdTest(unittest.TestCase):
+    def test_the_id_folds_the_whole_entry_as_punshine_does(self) -> None:
+        cases = {"das Gut": "de-das-gut", "gut": "de-gut", "Geschäftsjahr": "de-geschaeftsjahr",
+                 "die Haustür": "de-die-haustuer", "groß": "de-gross",
+                 "sich Sorgen machen": "de-sich-sorgen-machen",
+                 "etw./jdn. (Akk) haben": "de-etw-jdn-akk-haben", "Öl": "de-oel"}
+        self.assertEqual({w: punshine_id(w) for w in cases}, cases)
+
+    def test_study_ids_reads_the_two_columns_and_skips_comments(self) -> None:
+        self.assertEqual(study_ids("# a\tb\n\nsagen\tsagen\n"), {"sagen": ("de-sagen",)})
 
 if __name__ == "__main__":
     unittest.main()

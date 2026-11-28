@@ -533,8 +533,8 @@ What is left out:
 - videos YouTube will not let the official player embed (`--check-embeds`
   asks the public oEmbed endpoint; only video ids are sent; the answers stay
   in `out/punshine/embeds.json`);
-- lines matching a short sensitive-topic list, and videos with three or more
-  of them.
+- lines matching a short sensitive-topic list, and whole videos where such
+  lines are three or more and at least 2% of the video.
 
 The packet records the owner's decision that Punshine may use these
 subtitles (`permission`). Uploading it is done on Punshine's side, by hand.

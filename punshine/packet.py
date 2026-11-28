@@ -20,10 +20,12 @@ What goes in, and what is refused:
     the file.
   * Written transcripts and generated sentences do not travel at all. Their
     text is not covered by the permission this packet records.
-  * A sentence matching `SENSITIVE` is dropped, and a video with
-    `SENSITIVE_VIDEO` or more such lines is dropped whole: a reel with holes
-    in its subtitles reads as broken, and a video that keeps returning to
-    those topics is about them. The list is a backstop, not a review: the
+  * A sentence matching `SENSITIVE` is dropped, and a video is dropped whole
+    when such lines are both `SENSITIVE_VIDEO` or more and at least
+    `SENSITIVE_SHARE` of its lines: a video that keeps returning to those
+    topics is about them, while one passing mention in a long video leaves
+    only a short gap in its subtitles. A count alone took out 350 long news
+    videos for a mention or two each. The list is a backstop, not a review: the
     word cards in Punshine went through a read of every sentence, and this
     has not.
   * A video with fewer than `floor` usable lines is left out, as the reel here
@@ -45,6 +47,7 @@ import gzip
 import hashlib
 import json
 import re
+import unicodedata
 from collections import defaultdict
 from dataclasses import dataclass
 from pathlib import Path
@@ -64,8 +67,10 @@ PERMISSION = "owner-decision-2026-11-28"
 # playable clip. The deck is ranked, so the first subtitle line is the best.
 DECK_LOOKUP = 24
 
-# A video with this many sensitive lines is left out whole.
+# A video with at least this many sensitive lines, making up at least this
+# share of its lines, is left out whole.
 SENSITIVE_VIDEO = 3
+SENSITIVE_SHARE = 0.02
 # A backstop for the topics a learner's screen is no place for, in German and
 # English: politics by name, extremism, religious polemic, slurs, sexual
 # content. Deliberately short; it catches the obvious, it does not judge.
@@ -117,6 +122,39 @@ class _Units:
         return [[unit.kind, unit.key] for unit in self._ids]
 
 
+def punshine_id(written: str) -> str:
+    """The Punshine word id for a study-list headword.
+
+    Punshine names a German word `de-` plus its whole written entry, folded:
+    `das Gut` is `de-das-gut` and stays apart from `gut`. The rule is
+    Punshine's (`tools/content/german-study-order.mjs`); it is repeated here
+    because the two sides are different languages, and the test pins the
+    cases where a difference would show.
+    """
+    folded = unicodedata.normalize("NFC", written).lower()
+    for umlaut, plain in (("ä", "ae"), ("ö", "oe"), ("ü", "ue"), ("ß", "ss")):
+        folded = folded.replace(umlaut, plain)
+    return "de-" + re.sub(r"[^a-z0-9]+", "-", folded).strip("-")
+
+
+def study_ids(text: str) -> dict[str, tuple[str, ...]]:
+    """The study list as unit key -> the Punshine ids that teach it.
+
+    Column 2 is the form the matcher speaks, which is the key a unit carries;
+    column 1 is the headword Punshine's id is made from. One form can come
+    from more than one headword, so the answer is a tuple.
+    """
+    found: dict[str, list[str]] = defaultdict(list)
+    for line in text.splitlines():
+        if not line.strip() or line.lstrip().startswith("#"):
+            continue
+        written, form = (part.strip() for part in line.split("\t"))
+        word = punshine_id(written)
+        if word not in found[form]:
+            found[form].append(word)
+    return {form: tuple(words) for form, words in found.items()}
+
+
 def _seconds(value: float) -> float:
     return round(float(value), 2)
 
@@ -135,6 +173,7 @@ def build_packet(*, sentences: Iterable[Sentence],
                  machine_texts: frozenset[str] = frozenset(),
                  not_embeddable: frozenset[str] = frozenset(),
                  fingerprint: Mapping[str, object] | None = None,
+                 study_list: str = "",
                  floor: int = ENOUGH_LINES) -> dict:
     """The packet as a plain dictionary, ready for `write`."""
     refused: dict[str, int] = defaultdict(int)
@@ -162,7 +201,9 @@ def build_packet(*, sentences: Iterable[Sentence],
         else:
             by_video[video].append(sentence)
     for video, count in flagged.items():
-        if count >= SENSITIVE_VIDEO and video in by_video:
+        kept = len(by_video.get(video, ()))
+        if (video in by_video and count >= SENSITIVE_VIDEO
+                and count >= SENSITIVE_SHARE * (kept + count)):
             refused["video keeps to sensitive topics"] += len(by_video.pop(video))
 
     units = _Units()
@@ -211,6 +252,12 @@ def build_packet(*, sentences: Iterable[Sentence],
         roadmap.append({"n": step.position, "unit": units.id(step.unit),
                         "gain": step.gain, "example": example})
 
+    # Unit -> the Punshine words that teach it, for the units this packet
+    # names. Punshine credits a unit as known when any of them is.
+    teaches = study_ids(study_list)
+    words = {str(n): list(teaches[key]) for n, (kind, key) in enumerate(units.table())
+             if key in teaches}
+
     return {
         "format": FORMAT,
         "version": VERSION,
@@ -219,6 +266,7 @@ def build_packet(*, sentences: Iterable[Sentence],
         "translations": "machine, not reviewed",
         "fingerprint": dict(sorted((fingerprint or {}).items())),
         "units": units.table(),
+        "words": words,
         "alwaysKnown": known,
         "videos": reels,
         "roadmap": roadmap,
@@ -227,6 +275,7 @@ def build_packet(*, sentences: Iterable[Sentence],
             "cues": sum(len(reel["cues"]) for reel in reels),
             "steps": len(roadmap),
             "stepsWithClip": sum(1 for step in roadmap if step["example"]),
+            "unitsWithWord": len(words),
             "refused": dict(sorted(refused.items())),
         },
     }
