@@ -517,11 +517,11 @@ python main.py export-punshine --check-embeds
 ```
 
 `out/punshine/sentence-reels-<sha256>/` holds `index.json.gz` and
-`videos/<id>.json.gz`.
+`shards/<nn>.json.gz`.
 - The index carries the unit table, the roadmap (the stored beginner plan,
   each step with its first playable clip), and for every video how often
   each unit is said.
-- Each video file carries its timed subtitle lines.
+- The 64 shards carry each video's timed subtitle lines.
 - Punshine marks what its learner knows from its own progress and ranks the
   reels by it.
 - Nothing about a reader goes in.

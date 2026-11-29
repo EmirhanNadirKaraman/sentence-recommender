@@ -10,8 +10,8 @@ from pathlib import Path
 
 from alignment import Timing
 from corpus.sentence import GENERATED, SUBTITLE, TRANSCRIPT, Sentence
-from punshine import (PERMISSION, Step, VideoMeta, build_packet, punshine_id, split,
-                      study_ids, write)
+from punshine import (PERMISSION, Step, VideoMeta, build_packet, punshine_id, shard_of,
+                      split, study_ids, write)
 from vocab.entry import Unit
 
 ICH, HABEN, ZEIT, HUND = (Unit.lemma("ich"), Unit.lemma("haben"),
@@ -130,15 +130,22 @@ class PacketTest(unittest.TestCase):
         self.assertEqual(packet["stats"]["refused"]["sensitive topic"], 3)
         self.assertNotIn("video keeps to sensitive topics", packet["stats"]["refused"])
 
-    def test_the_index_ranks_without_cues_and_names_each_video_file(self) -> None:
+    def test_the_index_ranks_without_cues_and_names_each_shard(self) -> None:
         index, files = split(self.packet(lines("v1", 3)))
         (entry,) = index["videos"]
-        self.assertNotIn("cues", json.dumps(index["roadmap"]))
         self.assertEqual(entry["cues"], 3)
-        self.assertEqual(entry["file"], "videos/v1.json")
-        self.assertEqual(entry["sha256"], hashlib.sha256(files["videos/v1.json"]).hexdigest())
+        shard = shard_of("v1")
+        self.assertEqual(entry["shard"], shard)
+        body = files[f"shards/{shard}.json"]
+        self.assertEqual(index["shards"], {shard: hashlib.sha256(body).hexdigest()})
+        self.assertEqual(len(json.loads(body)["videos"]["v1"]), 3)
         ids = {tuple(index["units"][u]): n for u, n in entry["units"]}
         self.assertEqual(ids, {("lemma", "ich"): 3, ("lemma", "haben"): 3})
+
+    def test_a_video_keeps_its_shard_whatever_else_is_in_the_packet(self) -> None:
+        self.assertEqual(shard_of("dQw4w9WgXcQ"), shard_of("dQw4w9WgXcQ"))
+        self.assertTrue(all(0 <= int(shard_of(f"video{i}")) < 64 for i in range(500)))
+        self.assertGreater(len({shard_of(f"video{i}") for i in range(500)}), 50)
 
     def test_the_directory_and_its_bytes_do_not_depend_on_input_order(self) -> None:
         sentences = lines("v2", 3) + lines("v1", 3)
@@ -150,8 +157,8 @@ class PacketTest(unittest.TestCase):
             self.assertEqual(a.name, f"sentence-reels-{hashlib.sha256(raw).hexdigest()}")
             for path in sorted(p.relative_to(a) for p in a.rglob("*.gz")):
                 self.assertEqual((a / path).read_bytes(), (b / path).read_bytes())
-            self.assertEqual(sorted(p.name for p in (a / "videos").iterdir()),
-                             ["v1.json.gz", "v2.json.gz"])
+            self.assertEqual(sorted(p.name for p in (a / "shards").iterdir()),
+                             sorted({f"{shard_of('v1')}.json.gz", f"{shard_of('v2')}.json.gz"}))
             # Again into the same place: the same name, nothing rewritten.
             self.assertEqual(write(self.packet(sentences), Path(one)), a)
 

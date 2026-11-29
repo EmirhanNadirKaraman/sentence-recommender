@@ -33,7 +33,7 @@ What goes in, and what is refused:
 
 Written as a directory (`write`): one small index -- the unit table, the
 roadmap, and per video only what ranking needs, how often each unit is said
--- and one file of subtitles per video, fetched when its reel opens. The
+-- and the subtitles in 64 shards, one fetched when a reel in it opens. The
 whole corpus in one file was 17 MB gzipped, too much to download before the
 first reel.
 
@@ -67,6 +67,8 @@ PERMISSION = "owner-decision-2026-11-28"
 # playable clip. The deck is ranked, so the first subtitle line is the best.
 DECK_LOOKUP = 24
 
+# How many files the subtitles are spread over (see `split`).
+SHARDS = 64
 # A video with at least this many sensitive lines, making up at least this
 # share of its lines, is left out whole.
 SENSITIVE_VIDEO = 3
@@ -286,31 +288,41 @@ def _json(value) -> bytes:
                       separators=(",", ":")).encode("utf-8")
 
 
+def shard_of(video: str) -> str:
+    """The shard a video's subtitles are filed in: `00` to `63`, by hash, so
+    a video keeps its shard whatever else the packet holds."""
+    return f"{int(hashlib.sha256(video.encode()).hexdigest()[:8], 16) % SHARDS:02d}"
+
+
 def split(packet: dict) -> tuple[dict, dict[str, bytes]]:
-    """The index and each video's subtitle file, as JSON bytes by path.
+    """The index and the subtitle shards, as JSON bytes by path.
 
     A video's entry in the index keeps its title, channel and length, its cue
-    count, and `units`: `[unit id, lines saying it]`, which is all a ranking
-    by comprehension needs -- the share of a video's words a learner knows,
-    counted the way `web.handlers._score_video` counts it. Its cues move to
-    `videos/<id>.json`, whose SHA-256 the index records.
+    count, its shard, and `units`: `[unit id, lines saying it]`, which is all
+    a ranking by comprehension needs -- the share of a video's words a
+    learner knows, counted the way `web.handlers._score_video` counts it.
+    Its cues move to `shards/<nn>.json`, `{"videos": {id: cues}}`; the index
+    records each shard's SHA-256. Shards rather than one file per video
+    because every file is one upload: 64 objects instead of 1,800.
     """
-    files: dict[str, bytes] = {}
+    shards: dict[str, dict[str, list]] = defaultdict(dict)
     entries = []
     for reel in packet["videos"]:
-        body = _json({"id": reel["id"], "cues": reel["cues"]})
-        path = f"videos/{reel['id']}.json"
-        files[path] = body
+        shard = shard_of(reel["id"])
+        shards[shard][reel["id"]] = reel["cues"]
         said: dict[int, int] = defaultdict(int)
         for cue in reel["cues"]:
             for unit in cue[4]:
                 said[unit] += 1
         entries.append({key: reel[key] for key in ("id", "title", "channel", "minutes")}
-                       | {"cues": len(reel["cues"]), "file": path,
-                          "sha256": hashlib.sha256(body).hexdigest(),
+                       | {"cues": len(reel["cues"]), "shard": shard,
                           "units": sorted([unit, n] for unit, n in said.items())})
+    files = {f"shards/{shard}.json": _json({"videos": videos})
+             for shard, videos in sorted(shards.items())}
     index = {key: value for key, value in packet.items() if key != "videos"}
     index["videos"] = entries
+    index["shards"] = {path[len("shards/"):-len(".json")]: hashlib.sha256(body).hexdigest()
+                       for path, body in files.items()}
     return index, files
 
 
@@ -330,7 +342,7 @@ def write(packet: dict, out_dir: Path) -> Path:
     staging = out_dir / (target.name + ".partial")
     if staging.exists():
         raise SystemExit(f"{staging} is left from an earlier run — remove it and run again")
-    (staging / "videos").mkdir(parents=True)
+    (staging / "shards").mkdir(parents=True)
     for path, body in files.items():
         (staging / (path + ".gz")).write_bytes(gzip.compress(body, compresslevel=9, mtime=0))
     (staging / "index.json.gz").write_bytes(gzip.compress(raw, compresslevel=9, mtime=0))

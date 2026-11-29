@@ -2,7 +2,7 @@
 
 Reads the cached subtitle corpus, the catalogue and one stored plan, and
 writes the directory `sentence-reels-<sha256>/` into `--out`: a small
-index and one subtitle file per video (`punshine.packet.write`). It runs no walk: the
+index and the subtitles in 64 shards (`punshine.packet.write`). It runs no walk: the
 plan is whatever `build-roadmap` last stored under `--plan`, by default the
 beginner plan, which starts from the function words alone -- the right seed
 for a packet that Punshine personalises from its own progress.
