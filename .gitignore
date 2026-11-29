@@ -54,6 +54,8 @@ out/audio/
 out/stills/
 out/episodes/
 out/anki/
+# The Punshine packet carries channels' subtitle text: never committed.
+out/punshine/
 
 # Piper voices, fetched on first use of `speak-deck`. ~60 MB of ONNX that
 # belongs to whoever trained it, not to this repository.

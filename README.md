@@ -68,6 +68,7 @@ python main.py fill-gaps                  generate the examples the corpus lacks
 python main.py translate-sentences        an English line for every roadmap sentence
 python main.py translate-sentences --all  …and for the rest of the corpus
 python main.py export-subtitles --source subtitle:llm   corrected subtitles as WebVTT
+python main.py export-punshine --check-embeds   the reels and roadmap packet for Punshine
 python main.py review                     terminal SRS session
 python main.py mcp-serve                  the roadmap and the reviews as MCP tools
 python -m unittest discover -s tests -t .  run the tests
@@ -503,6 +504,40 @@ Every table goes across by `COPY`, in one transaction, and is compared row
 by row by hash before it commits: a mismatch commits nothing. The files are
 renamed `*.migrated`, never deleted. Half a gigabyte of state took a minute
 or so here.
+
+## The packet for Punshine
+
+Punshine, the language-learning app, shows two things from this project:
+reels of videos with their subtitles, and the roadmap. It reads them from a
+directory this command writes, and computes nothing heavy itself:
+
+```
+python main.py build-roadmap --source generated subtitle transcript --quality --strict --beginner   # once
+python main.py export-punshine --check-embeds
+```
+
+`out/punshine/sentence-reels-<sha256>/` holds `index.json.gz` and
+`shards/<nn>.json.gz`.
+- The index carries the unit table, the roadmap (the stored beginner plan,
+  each step with its first playable clip), and for every video how often
+  each unit is said.
+- The 64 shards carry each video's timed subtitle lines.
+- Punshine marks what its learner knows from its own progress and ranks the
+  reels by it.
+- Nothing about a reader goes in.
+
+What is left out:
+- machine-written subtitle tracks, channels marked machine-made, and removed
+  videos or channels;
+- written transcripts and generated sentences;
+- videos YouTube will not let the official player embed (`--check-embeds`
+  asks the public oEmbed endpoint; only video ids are sent; the answers stay
+  in `out/punshine/embeds.json`);
+- lines matching a short sensitive-topic list, and whole videos where such
+  lines are three or more and at least 2% of the video.
+
+The packet records the owner's decision that Punshine may use these
+subtitles (`permission`). Uploading it is done on Punshine's side, by hand.
 
 ## Using it from Claude
 
